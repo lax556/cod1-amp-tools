@@ -42,3 +42,9 @@ Tested on the original 1.5b Linux dedicated server in an AMP-managed Debian 12 x
 The builder intentionally accepts the verified stock 1.5 callback and fails if a different callback overrides it. The server-only PK3 convention is documented in the [Call of Duty 1.5 patch notes](https://www.gamefront.com/games/call-of-duty/file/call-of-duty-v1-5-patch).
 
 This is an independent community project for the original Call of Duty. It is not affiliated with Activision or CubeCoders.
+
+## Optional map playlist and PAM installation
+
+The builder can also prepare an AMP-managed `main/amp_rotation.cfg` during pre-start. Pass `--rotation-style` with `custom`, `classic`, `all`, `single` or `playlist`, together with `--rotation-game-type` and `--rotation-single-map`. Custom leaves the existing `sv_mapRotation` in effect. Playlist reads `amp-map-playlist.txt` inside the game base, one friendly map name or BSP code per line. An entry may override the mode using `sd: Harbor` or `Search and Destroy: Harbor`. The builder validates custom map locations, stock Search and Destroy compatibility, and rotation length. It creates a three-map starting playlist if the file is missing.
+
+PAM 1.08 can be installed on demand with `python3 nameprompt-builder.py /path/to/cod1 --install-pam --pam-url https://example.org/vPam108.zip`. The URL is supplied by the administrator and can point to a PK3 or ZIP containing the exact verified package. If the same `z_svr_pamv108.pk3` already exists in the game root (the parent of the game base), it can be installed without a URL. The installer verifies the SHA-256 of the tested PAM release, refuses an existing modified package, and copies only the verified PK3 to `pam108`. The optional mod itself is not included in this repository. Select that directory and Search and Destroy to use PAM. Existing verified installations are reused.
