@@ -1,0 +1,134 @@
+"""Build the optional server-only CoD1 name prompt from the installed stock callback.
+
+This helper runs inside the AMP instance during pre-start. It never modifies a
+stock PK3; the generated archive is owned by this template.
+"""
+
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import re
+import tempfile
+import zipfile
+
+CALLBACK = "maps/mp/gametypes/_callbacksetup.gsc"
+PROMPT = "maps/mp/gametypes/_amp_nameprompt.gsc"
+MOD_NAME = "zz_amp_nameprompt_svr_.pk3"
+STOCK_CALLBACK_SHA256 = "6b953004ca179316cafd1f5160d6bcb7ade5ebbe7908d5c1c7ad45b4ef6fc306"
+HOOK = b"\tself thread maps\\mp\\gametypes\\_amp_nameprompt::onConnect();\r\n"
+GSC = r'''
+// AMP optional name prompt for the original Call of Duty 1.5 server.
+onConnect()
+{
+    self endon("disconnect");
+    self waittill("begin");
+    wait 3;
+
+    if (!isDefined(self.name) || !isDefaultName(self.name))
+        return;
+
+    grace = getCvarInt("scr_amp_nameGrace");
+    if (grace < 15)
+        grace = 60;
+
+    while (grace > 0 && getCvarInt("scr_amp_requireName") && isDefaultName(self.name))
+    {
+        self iprintlnbold("Choose a custom player name");
+        self iprintln("Multiplayer Options > Player Name, or open the console and type /name YourName");
+        wait 5;
+        grace -= 5;
+    }
+
+    if (!getCvarInt("scr_amp_requireName") || !isDefaultName(self.name))
+        return;
+
+    while (getCvarInt("scr_amp_requireName") && isDefaultName(self.name))
+    {
+        self freezeControls(1);
+        self iprintlnbold("Choose a custom player name to continue");
+        self iprintln("Open the console and type /name YourName");
+        wait 5;
+    }
+    self freezeControls(0);
+    self iprintln("Thank you for choosing a custom player name.");
+}
+
+isDefaultName(name)
+{
+    return name == "Unknown Soldier" || name == "unknown soldier" || name == "Unnamed Soldier" || name == "unnamed soldier" || name == "UnnamedSoldier" || name == "unnamedsoldier" || name == "";
+}
+'''.strip() + "\n"
+
+
+def callback_entry(archive):
+    """Find the case-insensitive callback used by the engine."""
+    return next((n for n in archive.namelist() if n.lower() == CALLBACK), None)
+
+
+def verify_managed_archive(path):
+    """Avoid replacing or removing an unrelated archive with the same name."""
+    if path.exists():
+        with zipfile.ZipFile(path) as archive:
+            if PROMPT not in archive.namelist() or CALLBACK not in archive.namelist():
+                raise RuntimeError(f"{path.name} is not an AMP name-prompt archive")
+            if b"AMP optional name prompt" not in archive.read(PROMPT):
+                raise RuntimeError(f"{path.name} contains an unrecognized name-prompt script")
+
+
+def build(main_dir, enabled):
+    destination = main_dir / MOD_NAME
+    verify_managed_archive(destination)
+    if not enabled:
+        if destination.exists():
+            destination.unlink()
+            print("AMP name prompt disabled; removed its generated archive.")
+        else:
+            print("AMP name prompt disabled.")
+        return
+
+    source = None
+    for path in sorted(main_dir.glob("*.pk3"), key=lambda p: p.name.lower()):
+        if path == destination:
+            continue
+        with zipfile.ZipFile(path) as archive:
+            entry = callback_entry(archive)
+            if entry is None:
+                continue
+            if not re.fullmatch(r"pak[0-9ab]\.pk3", path.name, re.IGNORECASE):
+                raise RuntimeError(f"{path.name} also overrides the player callback; disable the name prompt or integrate the mods manually.")
+            source = archive.read(entry)
+
+    if (main_dir / CALLBACK).exists():
+        raise RuntimeError("A loose player callback already exists; disable the name prompt or integrate the mods manually.")
+    if source is None or hashlib.sha256(source).hexdigest() != STOCK_CALLBACK_SHA256:
+        raise RuntimeError("The installed 1.5 callback differs from the supported stock version.")
+
+    pattern = rb"(?m)^CodeCallback_PlayerConnect\s*\(\s*\)\s*\{\r?\n"
+    callback, count = re.subn(pattern, lambda match: match.group(0) + HOOK, source)
+    if count != 1:
+        raise RuntimeError("Could not locate a unique player connection callback.")
+
+    # The patched stock game script exists only on the server. The _svr_
+    # filename convention is recognized by the original 1.5 client.
+    fd, temp_name = tempfile.mkstemp(prefix=".amp-nameprompt-", suffix=".tmp", dir=main_dir)
+    os.close(fd)
+    try:
+        with zipfile.ZipFile(temp_name, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr(CALLBACK, callback)
+            archive.writestr(PROMPT, GSC)
+        os.chmod(temp_name, 0o644)
+        os.replace(temp_name, destination)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
+
+    print(f"AMP name prompt enabled: {destination.name}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("base_directory", type=Path)
+    parser.add_argument("enabled", choices=("0", "1"))
+    args = parser.parse_args()
+    build(args.base_directory / "main", args.enabled == "1")
