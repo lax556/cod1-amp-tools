@@ -43,20 +43,29 @@ onConnect()
     if (!getCvarInt("scr_amp_requireName") || !isDefaultName(self.name))
         return;
 
+    reminder = 0;
     while (getCvarInt("scr_amp_requireName") && isDefaultName(self.name))
     {
-        self freezeControls(1);
-        self iprintlnbold("Choose a custom player name to continue");
-        self iprintln("Open the console and type /name YourName");
-        wait 5;
+        // Use the stock gametype's team selection handler to enter spectator mode.
+        if (isDefined(game["menu_team"]) && self.sessionteam != "spectator")
+            self notify("menuresponse", game["menu_team"], "spectator");
+        if (reminder <= 0)
+        {
+            self iprintlnbold("Choose a custom player name to join a team");
+            self iprintln("Open the console and type /name YourName");
+            reminder = 5;
+        }
+        wait 0.25;
+        reminder -= 0.25;
     }
-    self freezeControls(0);
+    if (isDefined(game["menu_team"]))
+        self openMenu(game["menu_team"]);
     self iprintln("Thank you for choosing a custom player name.");
 }
 
 isDefaultName(name)
 {
-    return name == "Unknown Soldier" || name == "unknown soldier" || name == "Unnamed Soldier" || name == "unnamed soldier" || name == "UnnamedSoldier" || name == "unnamedsoldier" || name == "";
+    return name == "Unknown Soldier" || name == "unknown soldier" || name == "UnknownSoldier" || name == "unknownsoldier" || name == "Unnamed Soldier" || name == "unnamed soldier" || name == "UnnamedSoldier" || name == "unnamedsoldier" || name == "";
 }
 '''.strip() + "\n"
 

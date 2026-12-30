@@ -4,7 +4,7 @@ Optional tools for managing the original Call of Duty (2003) Linux 1.5b dedicate
 
 ## Features
 
-- `nameprompt-builder.py` builds or removes a server-only PK3 from the installed stock 1.5 callback. When enabled, it prompts players using a stock default name to choose a custom name. A configurable grace period precedes control restriction. It rejects conflicting player callback modifications and never edits the stock archives.
+- `nameprompt-builder.py` builds or removes a server-only PK3 from the installed stock 1.5 callback. When enabled, it prompts players using a stock default name to choose a custom name. A configurable grace period precedes restriction to the stock spectator team. Renaming opens the team selection menu. The earlier freeze-controls method was ineffective during live testing. It rejects conflicting player callback modifications and never edits the stock archives.
 - `name-sync-wrapper.py` launches the native server, passes through its console, and polls the server's Quake RCON status for client slot names. It emits an AMP leave/join pair when a name changes, allowing AMP to update the player list without a client reconnect. It relays shutdown signals to the child server.
 - Mod directory validation prevents an invalid `fs_game` selection or a mod from silently overriding AMP's configuration or enabled name-prompt callback.
 - Optional native extension loading checks the administrator-supplied shared library's SHA-256 and 32-bit x86 ELF format before preloading it into the game child process.
