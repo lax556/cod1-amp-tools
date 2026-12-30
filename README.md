@@ -21,7 +21,7 @@ Run the builder before starting the game. Set the final argument to `1` to enabl
 python3 nameprompt-builder.py /path/to/cod1 1 main
 ```
 
-The base directory passed to the builder must contain the game's `main` directory. The server configuration supplies `scr_amp_requireName` (0 or 1) and `scr_amp_nameGrace` (seconds). The optional final argument is the selected mod directory, corresponding to the game's `fs_game` setting. It defaults to `main`. Upload a custom mod into a direct child directory of the game base, with a name containing letters, numbers, underscores or hyphens. A mod which overrides the player callback requires disabling the name prompt or integrating the two mods manually.
+The base directory passed to the builder must contain the game's `main` directory. The server configuration supplies `scr_amp_requireName` (0 or 1) and `scr_amp_nameGrace` (seconds). The optional final argument is the selected mod directory, corresponding to the game's `fs_game` setting. It defaults to `main`. Upload a custom mod into a direct child directory of the game base, with a name containing letters, numbers, underscores or hyphens. The original server expects its native game module in the selected mod directory. If the mod supplies no module, the builder creates a relative link to the stock `main/game.mp.i386.so`. Existing mod-provided modules are preserved. A mod which overrides the player callback requires disabling the name prompt or integrating the two mods manually.
 
 To use name synchronization, invoke the native game through the wrapper, passing its usual startup arguments:
 
@@ -37,7 +37,7 @@ The wrapper also supports an explicitly administrator-provided native extension.
 
 ## Compatibility and validation
 
-Tested on the original 1.5b Linux dedicated server in an AMP-managed Debian 12 x86-64 container. Verified native game startup, RCON, player connection, display of the name prompt, in-game name selection, and synchronization of a renamed player to AMP without reconnecting. Mod directory validation and native extension format/checksum guards have been tested using synthetic files; no third-party library was executed. The control-restriction grace-period behavior and all combinations of third-party mods require further testing.
+Tested on the original 1.5b Linux dedicated server in an AMP-managed Debian 12 x86-64 container. Verified native game startup, RCON, player connection, display of the name prompt, in-game name selection, and synchronization of a renamed player to AMP without reconnecting. An original test-only content mod successfully loaded using the selected `fs_game` directory, a stock game-module link, and AMP's stock configuration. Mod directory validation and native extension format/checksum guards have been tested using synthetic files; no third-party library was executed. The control-restriction grace-period behavior and all combinations of third-party mods require further testing.
 
 The builder intentionally accepts the verified stock 1.5 callback and fails if a different callback overrides it. The server-only PK3 convention is documented in the [Call of Duty 1.5 patch notes](https://www.gamefront.com/games/call-of-duty/file/call-of-duty-v1-5-patch).
 

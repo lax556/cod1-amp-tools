@@ -97,6 +97,21 @@ def validate_mod(base_dir, mod_name, name_prompt_enabled):
             if name_prompt_enabled and callback_entry(archive) is not None:
                 raise RuntimeError(f"{path.name} overrides the player callback; disable the name prompt or integrate the mods manually.")
 
+    # CoD 1.5 searches the selected fs_game directory for the native module.
+    # Content-only mods can reuse the original stock module through this link.
+    module = mod_dir / "game.mp.i386.so"
+    stock_module = base_dir / "main" / module.name
+    if module.is_symlink():
+        if module.resolve() != stock_module.resolve():
+            raise RuntimeError("The selected mod has an unexpected game module symlink.")
+    elif not module.exists():
+        if not stock_module.is_file():
+            raise RuntimeError("The original Linux game module is missing; run the AMP update.")
+        module.symlink_to("../main/game.mp.i386.so")
+        print(f"Linked the stock Linux game module into {mod_name}.")
+    elif not module.is_file():
+        raise RuntimeError("The selected mod's game module is not a regular file.")
+
 
 def build(main_dir, enabled):
     destination = main_dir / MOD_NAME
