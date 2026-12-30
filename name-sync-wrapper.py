@@ -24,6 +24,7 @@ STATUS = re.compile(
 READY = re.compile(rb"\d+ teams with \d+ entities")
 ERROR_BANNER = re.compile(rb"\*{20,}")
 STARTUP_TIMEOUT = 120
+POLL_INTERVAL = 10
 
 
 def name_events(line, players):
@@ -77,6 +78,22 @@ def status_rows(address, password):
                 yield from response[10:].splitlines()
 
 
+def status_player_count(address):
+    """Confirm a status response contains a complete game player list."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as connection:
+        connection.settimeout(1)
+        connection.connect(address)
+        connection.send(b"\xff\xff\xff\xffgetstatus")
+        response = connection.recv(65535)
+    prefix = b"\xff\xff\xff\xffstatusResponse\n"
+    if not response.startswith(prefix):
+        return None
+    lines = response[len(prefix):].splitlines()
+    if not lines or not lines[0].startswith(b"\\") or b"\\mapname\\" not in lines[0]:
+        return None
+    return len([line for line in lines[1:] if line.strip()])
+
+
 def game_environment():
     """Load an explicitly selected, hash-pinned i386 extension only in CoD."""
     env = os.environ.copy()
@@ -109,6 +126,7 @@ def game_environment():
 def run(arguments):
     child = subprocess.Popen(arguments, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=game_environment())
     players = {}
+    missing = set()
     lock = threading.Lock()
     stopped = threading.Event()
     failed = threading.Event()
@@ -155,15 +173,39 @@ def run(arguments):
         host = cvar(arguments, "net_ip", "127.0.0.1")
         address = ("127.0.0.1" if host == "0.0.0.0" else host,
                    int(cvar(arguments, "net_port", "28960")))
-        while not stopped.wait(10):
+        while not stopped.wait(POLL_INTERVAL):
             try:
-                for line in status_rows(address, password):
-                    with lock:
+                with lock:
+                    known = players.copy()
+                if not known:
+                    continue
+                rows = list(status_rows(address, password))
+                slots = {match.group(1) for line in rows if (match := STATUS.fullmatch(line))}
+                complete = any(line.strip().startswith(b"num score ping guid") for line in rows)
+                # A lost or truncated RCON reply must never remove a player.
+                if complete and set(known) - slots:
+                    complete = status_player_count(address) == len(slots)
+                with lock:
+                    for line in rows:
+                        match = STATUS.fullmatch(line)
+                        if not match or known.get(match.group(1)) != players.get(match.group(1)):
+                            continue
                         for event in name_events(line, players):
                             sys.stdout.buffer.write(event)
-                        sys.stdout.buffer.flush()
+                    absent = set()
+                    if complete:
+                        absent = {slot for slot, name in known.items()
+                                  if slot not in slots and players.get(slot) == name}
+                    for slot in missing & absent:
+                        name = players.pop(slot)
+                        sys.stdout.buffer.write(slot + b":" + name + b" AMP_PLAYER_MISSING\n")
+                    missing.clear()
+                    missing.update(absent & players.keys())
+                    sys.stdout.buffer.flush()
             except OSError:
                 # A stopped or restarting game need not answer every poll.
+                with lock:
+                    missing.clear()
                 continue
 
     threading.Thread(target=poll_names, daemon=True).start()
@@ -174,6 +216,12 @@ def run(arguments):
             line = raw_line.rstrip(b"\r\n")
             with lock:
                 sys.stdout.buffer.write(raw_line)
+                join = JOIN.fullmatch(line)
+                leave = LEAVE.fullmatch(line)
+                if join:
+                    missing.discard(join.group(2))
+                elif leave:
+                    missing.discard(leave.group(1))
                 for event in name_events(line, players):
                     sys.stdout.buffer.write(event)
                 sys.stdout.buffer.flush()
