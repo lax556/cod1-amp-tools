@@ -5,6 +5,9 @@ the current slot names. It emits a leave/join pair only when an existing
 slot changes name.
 """
 
+import hashlib
+import os
+from pathlib import Path
 import re
 import signal
 import socket
@@ -71,8 +74,37 @@ def status_rows(address, password):
                 yield from response[10:].splitlines()
 
 
+def game_environment():
+    """Load an explicitly selected, hash-pinned i386 extension only in CoD."""
+    env = os.environ.copy()
+    if env.pop("COD1_NATIVE_EXTENSION_ENABLED", "0") != "1":
+        env.pop("COD1_NATIVE_EXTENSION_SHA256", None)
+        return env
+
+    expected = env.pop("COD1_NATIVE_EXTENSION_SHA256", "").lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise RuntimeError("Specify the native extension's SHA-256 checksum before enabling it.")
+    path = Path(__file__).resolve().parent / "server-extension.so"
+    if not path.is_file() or path.is_symlink():
+        raise RuntimeError("Upload the verified native extension as tools/server-extension.so.")
+    if env.get("LD_PRELOAD"):
+        raise RuntimeError("An LD_PRELOAD value is already configured; remove the conflicting setting.")
+    with path.open("rb") as extension:
+        header = extension.read(20)
+        if (len(header) != 20 or header[:6] != b"\x7fELF\x01\x01"
+                or int.from_bytes(header[16:18], "little") != 3
+                or int.from_bytes(header[18:20], "little") != 3):
+            raise RuntimeError("The native extension must be a 32-bit little-endian x86 ELF shared library.")
+        extension.seek(0)
+        actual = hashlib.file_digest(extension, "sha256").hexdigest()
+    if actual != expected:
+        raise RuntimeError("The uploaded native extension does not match its configured SHA-256 checksum.")
+    env["LD_PRELOAD"] = str(path)
+    return env
+
+
 def run(arguments):
-    child = subprocess.Popen(arguments, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    child = subprocess.Popen(arguments, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=game_environment())
 
     def relay(signum, _frame):
         if child.poll() is None:

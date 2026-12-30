@@ -76,6 +76,28 @@ def verify_managed_archive(path):
                 raise RuntimeError(f"{path.name} contains an unrecognized name-prompt script")
 
 
+def validate_mod(base_dir, mod_name, name_prompt_enabled):
+    """Validate a selected fs_game directory before handing it to the engine."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", mod_name):
+        raise RuntimeError("Mod directory must contain only letters, numbers, underscores or hyphens.")
+    if mod_name == "main":
+        return
+
+    mod_dir = base_dir / mod_name
+    if not mod_dir.is_dir() or mod_dir.is_symlink():
+        raise RuntimeError(f"Upload the selected mod into {mod_dir.name} before starting the server.")
+    if (mod_dir / "amp.cfg").exists():
+        raise RuntimeError("The selected mod contains amp.cfg; AMP's configuration must come from main/amp.cfg.")
+    if name_prompt_enabled and (mod_dir / CALLBACK).exists():
+        raise RuntimeError("The selected mod overrides the player callback; disable the name prompt or integrate the mods manually.")
+    for path in mod_dir.glob("*.pk3"):
+        with zipfile.ZipFile(path) as archive:
+            if any(n.lower() == "amp.cfg" for n in archive.namelist()):
+                raise RuntimeError(f"{path.name} contains amp.cfg and would override AMP's configuration.")
+            if name_prompt_enabled and callback_entry(archive) is not None:
+                raise RuntimeError(f"{path.name} overrides the player callback; disable the name prompt or integrate the mods manually.")
+
+
 def build(main_dir, enabled):
     destination = main_dir / MOD_NAME
     verify_managed_archive(destination)
@@ -130,5 +152,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("base_directory", type=Path)
     parser.add_argument("enabled", choices=("0", "1"))
+    parser.add_argument("mod_directory", nargs="?", default="main")
     args = parser.parse_args()
+    validate_mod(args.base_directory, args.mod_directory, args.enabled == "1")
     build(args.base_directory / "main", args.enabled == "1")
