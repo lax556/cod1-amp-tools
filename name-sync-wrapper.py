@@ -21,6 +21,9 @@ STATUS = re.compile(
     rb"\s*(\d+)\s+-?\d+\s+\d+\s+\d+\s+(.+?)\^7\s+"
     rb"\d+\s+(?:\d{1,3}\.){3}\d{1,3}:\d+\s+\d+\s+\d+\s*"
 )
+READY = re.compile(rb"\d+ teams with \d+ entities")
+ERROR_BANNER = re.compile(rb"\*{20,}")
+STARTUP_TIMEOUT = 120
 
 
 def name_events(line, players):
@@ -105,17 +108,45 @@ def game_environment():
 
 def run(arguments):
     child = subprocess.Popen(arguments, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=game_environment())
+    players = {}
+    lock = threading.Lock()
+    stopped = threading.Event()
+    failed = threading.Event()
+
+    def terminate_failed_game():
+        # Let the game's own error handler finish printing its diagnostics.
+        try:
+            child.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            child.terminate()
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+
+    def abort(reason):
+        with lock:
+            if stopped.is_set() or failed.is_set():
+                return
+            failed.set()
+            stopped.set()
+            sys.stdout.buffer.write(b"AMP startup/game failure: " + reason + b"\n")
+            sys.stdout.buffer.flush()
+        threading.Thread(target=terminate_failed_game, daemon=True).start()
+
+    startup_timer = threading.Timer(
+        STARTUP_TIMEOUT, abort, args=(b"No map readiness message within 120 seconds.",)
+    )
+    startup_timer.daemon = True
 
     def relay(signum, _frame):
+        startup_timer.cancel()
+        stopped.set()
         if child.poll() is None:
             child.send_signal(signum)
 
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, relay)
-
-    players = {}
-    lock = threading.Lock()
-    stopped = threading.Event()
 
     def poll_names():
         password = cvar(arguments, "rconpassword")
@@ -136,16 +167,27 @@ def run(arguments):
                 continue
 
     threading.Thread(target=poll_names, daemon=True).start()
+    startup_timer.start()
+    previous_banner = False
     with child.stdout:
         for raw_line in iter(child.stdout.readline, b""):
+            line = raw_line.rstrip(b"\r\n")
             with lock:
                 sys.stdout.buffer.write(raw_line)
-                for event in name_events(raw_line.rstrip(b"\r\n"), players):
+                for event in name_events(line, players):
                     sys.stdout.buffer.write(event)
                 sys.stdout.buffer.flush()
+            if READY.fullmatch(line):
+                startup_timer.cancel()
+            if previous_banner and line.startswith(b"ERROR:"):
+                startup_timer.cancel()
+                abort(line)
+            previous_banner = ERROR_BANNER.fullmatch(line) is not None
 
+    return_code = child.wait()
     stopped.set()
-    return child.wait()
+    startup_timer.cancel()
+    return 1 if failed.is_set() else return_code
 
 
 if __name__ == "__main__":
