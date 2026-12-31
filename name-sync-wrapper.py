@@ -11,6 +11,9 @@ from pathlib import Path
 import re
 import signal
 import socket
+import shutil
+import tempfile
+import zipfile
 import subprocess
 import sys
 import threading
@@ -133,8 +136,139 @@ def game_environment():
     return env
 
 
+class FastDownloadBootstrap:
+    """A separate, small UDP-only CoD listener with an explicit HTTP opt-in."""
+
+    def __init__(self, arguments, env):
+        self.arguments = arguments
+        self.env = env
+        self.workspace = None
+        self.process = None
+
+    def start(self):
+        if os.environ.get("COD1_FASTDL_BOOTSTRAP_ENABLED") != "1":
+            return
+        target = os.environ.get("COD1_FASTDL_BOOTSTRAP_TARGET", "")
+        if not re.fullmatch(r"[A-Za-z0-9.-]+:[0-9]{1,5}", target) or not 1 <= int(target.rsplit(":", 1)[1]) <= 65535:
+            raise ValueError("Set a reachable main game address (hostname:port) for the fast-download bootstrap.")
+        port = int(os.environ.get("COD1_FASTDL_BOOTSTRAP_PORT", "0"))
+        main_port = int(cvar(self.arguments, "net_port", "28960"))
+        if not 1 <= port <= 65535 or port == main_port:
+            raise ValueError("Assign a separate UDP port to the fast-download bootstrap.")
+        host = cvar(self.arguments, "net_ip", "0.0.0.0")
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.bind((host, port))
+        source = Path(cvar(self.arguments, "fs_basepath", str(Path(self.arguments[0]).resolve().parent))).resolve()
+        mod = cvar(self.arguments, "fs_game", "main") or "main"
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", mod):
+            raise ValueError("The bootstrap requires a single mod folder name.")
+        self.workspace = tempfile.TemporaryDirectory(prefix="cod1-fastdl-", dir=source.parent)
+        root = Path(self.workspace.name)
+        stock = root / "main"
+        stock.mkdir()
+        for pak in (source / "main").glob("*.pk3"):
+            if re.fullmatch(r"(?:localized_[A-Za-z_]+_)?pak[0-9a-f]\.pk3", pak.name, re.IGNORECASE):
+                (stock / pak.name).symlink_to(pak.resolve())
+        game_dir = root / mod
+        game_dir.mkdir(exist_ok=True)
+        (game_dir / "game.mp.i386.so").symlink_to((source / "main/game.mp.i386.so").resolve())
+        binary = root / "cod1-bootstrap"
+        shutil.copy2(self.arguments[0], binary)
+        localization = source / "localization.txt"
+        if localization.is_file():
+            (root / localization.name).symlink_to(localization.resolve())
+        self.build_menu(source / "main/pak8.pk3", game_dir, target)
+        child_env = self.env.copy()
+        child_env["HOME"] = str(root)
+        command = [str(binary), "+set", "fs_basepath", str(root), "+set", "fs_homepath", str(root),
+                   "+set", "fs_game", mod, "+set", "dedicated", "1", "+set", "net_ip", host,
+                   "+set", "net_port", str(port), "+set", "sv_pure", "1", "+set", "sv_allowDownload", "1",
+                   "+set", "sv_wwwDownload", "0", "+set", "sv_hostname", "Fast Download Setup",
+                   "+set", "sv_maxclients", "8", "+set", "g_gametype", "sd", "+map", "mp_harbor"]
+        self.process = subprocess.Popen(command, cwd=root, env=child_env, stdin=subprocess.DEVNULL,
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        threading.Thread(target=self.forward_log, args=(port,), daemon=True).start()
+
+    @staticmethod
+    def build_menu(stock_pak, directory, target):
+        name = "ui_mp/scriptmenus/serverinfo_sd.menu"
+        with zipfile.ZipFile(stock_pak) as stock:
+            menu = stock.read(name).decode("latin-1")
+        pattern = r"// CLICK TO CONTINUE.*?(?=\r?\n\s*\}\s*\}\s*$)"
+        if len(re.findall(pattern, menu, re.DOTALL)) != 1:
+            raise ValueError("Unexpected stock 1.5 server information menu.")
+        buttons = []
+        for name_id, label, x, width, color, command in (
+            ("fastdl_enable", "Enable fast downloads and join", 8, 254, ".10 .32 .12 .95", f"seta cl_wwwDownload 1; connect {target}"),
+            ("fastdl_skip", "Join without changing", 270, 170, ".20 .20 .20 .95", f"connect {target}"),
+        ):
+            buttons.append(f'''itemDef
+        {{
+            name "{name_id}"
+            visible 1
+            rect {x} 289 {width} 16
+            origin ORIGIN_MENUWINDOW
+            type ITEM_TYPE_BUTTON
+            style WINDOW_STYLE_FILLED
+            backcolor {color}
+            forecolor 1 1 1 1
+            text "{label}"
+            textfont UI_FONT_NORMAL
+            textscale .21
+            textalign ITEM_ALIGN_CENTER
+            textalignx {width // 2}
+            textaligny 12
+            action
+            {{
+                exec "{command}\\n";
+                scriptMenuResponse "close";
+                close serverinfo_sd;
+            }}
+        }}''')
+        data = re.sub(pattern, lambda _: "\n".join(buttons), menu, flags=re.DOTALL).encode("latin-1")
+        digest = hashlib.sha256(data).hexdigest()[:16]
+        path = directory / f"zz_amp_fastdl_{digest}.pk3"
+        entry = zipfile.ZipInfo(name)
+        entry.compress_type = zipfile.ZIP_DEFLATED
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr(entry, data)
+        return path
+
+    def forward_log(self, port):
+        with self.process.stdout:
+            for line in self.process.stdout:
+                line = line.rstrip(b"\r\n")
+                if READY.fullmatch(line):
+                    print(f"AMP fast-download bootstrap ready on UDP port {port}.", flush=True)
+                elif b"clientDownload:" in line or b"ERROR:" in line or b"Sys_Error:" in line:
+                    print("AMP fast-download bootstrap: " + line.decode("latin-1"), flush=True)
+        result = self.process.wait()
+        if result:
+            print(f"AMP fast-download bootstrap exited ({result}).", flush=True)
+
+    def close(self):
+        if self.process is not None and self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+        if self.workspace is not None:
+            self.workspace.cleanup()
+
+
 def run(arguments):
-    child = subprocess.Popen(arguments, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=game_environment())
+    env = game_environment()
+    bootstrap = FastDownloadBootstrap(arguments, env)
+    try:
+        return run_game(arguments, env, bootstrap)
+    finally:
+        bootstrap.close()
+
+
+def run_game(arguments, env, bootstrap):
+    child = subprocess.Popen(arguments, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
     players = {}
     missing = set()
     lock = threading.Lock()
@@ -221,6 +355,7 @@ def run(arguments):
     threading.Thread(target=poll_names, daemon=True).start()
     startup_timer.start()
     previous_banner = False
+    bootstrap_started = False
     with child.stdout:
         for raw_line in iter(child.stdout.readline, b""):
             line = raw_line.rstrip(b"\r\n")
@@ -237,6 +372,13 @@ def run(arguments):
                 sys.stdout.buffer.flush()
             if READY.fullmatch(line):
                 startup_timer.cancel()
+                if not bootstrap_started:
+                    bootstrap_started = True
+                    try:
+                        bootstrap.start()
+                    except (OSError, ValueError, zipfile.BadZipFile, KeyError) as exc:
+                        print(f"AMP fast-download bootstrap could not start: {exc}", flush=True)
+                        bootstrap.close()
             if previous_banner and line.startswith(b"ERROR:"):
                 startup_timer.cancel()
                 abort(line)
