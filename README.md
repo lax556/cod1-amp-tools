@@ -36,7 +36,7 @@ The wrapper reads `+set net_port`, `+set net_ip` and `+set rconpassword` from th
 
 The wrapper also supports an explicitly administrator-provided native extension. Place a verified 32-bit Linux x86 shared library named `server-extension.so` beside the wrapper, set `COD1_NATIVE_EXTENSION_ENABLED=1`, and set `COD1_NATIVE_EXTENSION_SHA256` to its expected SHA-256 checksum. The wrapper validates the binary format and digest and supplies `LD_PRELOAD` solely to the native game child. The default is disabled. This feature provides a loading mechanism for extensions whose compatibility and provenance the administrator has independently verified. No third-party extension is bundled, automatically downloaded, or certified as a security patch.
 
-Version 1.1.8 includes an optional [native guard](native/README.md) release asset, with its source, build script, and regression tests in `native/`. It is tested on the original Linux 1.5b server with stock and corrected rPAM, including actual native UDP and HTTP client downloads and rejection of an unadvertised file request.
+Version 1.1.8 introduced the optional [native guard](native/README.md) release asset, with its source, build script, and regression tests in `native/`. It is tested on the original Linux 1.5b server with stock and corrected rPAM, including actual native UDP and HTTP client downloads and rejection of an unadvertised file request. Version 1.1.9 supports AMP's managed native guard option (`COD1_NATIVE_EXTENSION_ENABLED=managed`), loads `amp-native-guard.so` using its pinned checksum, and preserves the separate uploaded-extension workflow. AMP downloads and verifies the managed guard during Update.
 
 ## Compatibility and validation
 

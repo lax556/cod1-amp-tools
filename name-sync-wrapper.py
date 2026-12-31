@@ -25,6 +25,7 @@ READY = re.compile(rb"\d+ teams with \d+ entities")
 ERROR_BANNER = re.compile(rb"\*{20,}")
 STARTUP_TIMEOUT = 120
 POLL_INTERVAL = 10
+MANAGED_NATIVE_GUARD_SHA256 = "1ba2cdfbc2395198c74155a1d40d3bbd4afea41e59715f169e816c171ebe84c1"
 
 
 def name_events(line, players):
@@ -97,16 +98,25 @@ def status_player_count(address):
 def game_environment():
     """Load an explicitly selected, hash-pinned i386 extension only in CoD."""
     env = os.environ.copy()
-    if env.pop("COD1_NATIVE_EXTENSION_ENABLED", "0") != "1":
-        env.pop("COD1_NATIVE_EXTENSION_SHA256", None)
+    mode = env.pop("COD1_NATIVE_EXTENSION_ENABLED", "0")
+    expected = env.pop("COD1_NATIVE_EXTENSION_SHA256", "").lower()
+    if mode not in ("1", "managed"):
         return env
 
-    expected = env.pop("COD1_NATIVE_EXTENSION_SHA256", "").lower()
+    if mode == "managed":
+        expected = MANAGED_NATIVE_GUARD_SHA256
+        filename = "amp-native-guard.so"
+        missing_message = "Run AMP Update to install the selected verified native guard."
+        mismatch_message = "The managed native guard checksum does not match. Run AMP Update to repair it."
+    else:
+        filename = "server-extension.so"
+        missing_message = "Upload the verified native extension as tools/server-extension.so."
+        mismatch_message = "The uploaded native extension does not match its configured SHA-256 checksum."
     if not re.fullmatch(r"[0-9a-f]{64}", expected):
         raise RuntimeError("Specify the native extension's SHA-256 checksum before enabling it.")
-    path = Path(__file__).resolve().parent / "server-extension.so"
+    path = Path(__file__).resolve().parent / filename
     if not path.is_file() or path.is_symlink():
-        raise RuntimeError("Upload the verified native extension as tools/server-extension.so.")
+        raise RuntimeError(missing_message)
     if env.get("LD_PRELOAD"):
         raise RuntimeError("An LD_PRELOAD value is already configured; remove the conflicting setting.")
     with path.open("rb") as extension:
@@ -118,7 +128,7 @@ def game_environment():
         extension.seek(0)
         actual = hashlib.file_digest(extension, "sha256").hexdigest()
     if actual != expected:
-        raise RuntimeError("The uploaded native extension does not match its configured SHA-256 checksum.")
+        raise RuntimeError(mismatch_message)
     env["LD_PRELOAD"] = str(path)
     return env
 

@@ -9,12 +9,15 @@ The extension supports the original 32-bit Linux 1.5b executable with SHA-256 `3
 
 ## Installation in AMP
 
-1. Download the optional `server-extension.so` asset from the [versioned release](https://github.com/lax556/cod1-amp-tools/releases/tag/v1.1.8), or build from source below. Verify the release asset with the accompanying `NATIVE-SHA256SUMS` file (`sha256sum -c NATIVE-SHA256SUMS`). The verified 1.1.8 build has SHA-256 `1ba2cdfbc2395198c74155a1d40d3bbd4afea41e59715f169e816c171ebe84c1`.
-2. Stop the game and place the library in `call-of-duty1/tools/server-extension.so`, beside `name-sync-wrapper.py`. Preserve any existing custom extension before replacing it.
-3. In Call of Duty → Advanced, enter the library's SHA-256 in **Native Extension SHA-256** and turn on **Enable Uploaded Native Extension**.
-4. Start the server. The console should report `AMP download guard: verified 1.5b handler installed.` The normal server status and RCON connection should follow.
+1. In Call of Duty → Advanced, select **Verified native guard (automatic install)** under **Native Server Protection**.
+2. Stop the game and run **Update**. AMP downloads the pinned release asset, verifies its SHA-256, and installs it as `call-of-duty1/tools/amp-native-guard.so`. Both Python companion tools are also downloaded and verified during Update.
+3. Start the server. The console should report `AMP download guard: verified 1.5b handler installed.` The normal server status and RCON connection should follow. The managed guard checksum is checked again at startup.
 
-For manual wrapper use, set `COD1_NATIVE_EXTENSION_ENABLED=1` and `COD1_NATIVE_EXTENSION_SHA256` to the actual library digest. Disable the setting and restart to return to the original native server without the extension.
+To supply your own extension, select **Uploaded custom extension**, place the library in `call-of-duty1/tools/server-extension.so`, and enter its verified SHA-256 under **Native Extension SHA-256**. The custom library is stored separately from the managed guard. Earlier AMP templates expose this workflow as **Enable Uploaded Native Extension**.
+
+The optional `server-extension.so` is also available for manual installation from the [v1.1.9 release](https://github.com/lax556/cod1-amp-tools/releases/tag/v1.1.9). Verify the asset with `sha256sum -c NATIVE-SHA256SUMS`. Its SHA-256 is `1ba2cdfbc2395198c74155a1d40d3bbd4afea41e59715f169e816c171ebe84c1`.
+
+For standalone wrapper use, set `COD1_NATIVE_EXTENSION_ENABLED=managed` with a verified `amp-native-guard.so` beside the wrapper, or set `COD1_NATIVE_EXTENSION_ENABLED=1` and `COD1_NATIVE_EXTENSION_SHA256` to the actual digest of `server-extension.so`. Select Disabled and restart to return to the original native server without the extension.
 
 ## Build and regression tests
 
@@ -33,6 +36,8 @@ python3 native/test-query-guard.py /path/to/game native/build/server-extension.s
 ```
 
 Add `--with-rpam` to also test a locally installed, corrected rPAM 1.11 mod. Game files and mod packages are supplied by the administrator. They are not included in this repository or its release assets.
+
+Run the native-extension selection regression tests independently of the game using `python3 native/test_extension_selection.py`.
 
 ## Verified results
 
