@@ -151,7 +151,7 @@ class FastDownloadBootstrap:
         target = os.environ.get("COD1_FASTDL_BOOTSTRAP_TARGET", "")
         if not re.fullmatch(r"[A-Za-z0-9.-]+:[0-9]{1,5}", target) or not 1 <= int(target.rsplit(":", 1)[1]) <= 65535:
             raise ValueError("Set a reachable main game address (hostname:port) for the fast-download bootstrap.")
-        port = int(os.environ.get("COD1_FASTDL_BOOTSTRAP_PORT", "0"))
+        port = int(cvar(self.arguments, "amp_fastdl_bootstrap_port", os.environ.get("COD1_FASTDL_BOOTSTRAP_PORT", "0")))
         main_port = int(cvar(self.arguments, "net_port", "28960"))
         if not 1 <= port <= 65535 or port == main_port:
             raise ValueError("Assign a separate UDP port to the fast-download bootstrap.")
@@ -262,7 +262,12 @@ def run(arguments):
     env = game_environment()
     bootstrap = FastDownloadBootstrap(arguments, env)
     try:
-        return run_game(arguments, env, bootstrap)
+        game_arguments = arguments.copy()
+        for index in range(len(game_arguments) - 2):
+            if game_arguments[index:index + 2] == ["+set", "amp_fastdl_bootstrap_port"]:
+                del game_arguments[index:index + 3]
+                break
+        return run_game(game_arguments, env, bootstrap)
     finally:
         bootstrap.close()
 
