@@ -16,12 +16,14 @@ def query(sock, target, packet=QUERY):
     return sock.recvfrom(65535)[0]
 
 
-def run_server(game_dir, work, target, label, library=None, mod='main'):
+def run_server(game_dir, work, target, label, library=None, mod='main', hidden=False):
     home = work / f'home-{label}'
     home.mkdir()
     env = os.environ.copy()
     if library:
         env['LD_PRELOAD'] = str(library)
+    if hidden:
+        env['COD1_HIDE_DISCOVERY'] = '1'
     command = [str(game_dir / 'cod_lnxded'), '+set', 'fs_basepath', str(game_dir),
                '+set', 'fs_homepath', str(home), '+set', 'fs_game', mod,
                '+set', 'dedicated', '1', '+set', 'net_ip', target[0],
@@ -39,7 +41,9 @@ def run_server(game_dir, work, target, label, library=None, mod='main'):
                 if server.poll() is not None:
                     raise RuntimeError(f'{label} exited before readiness: {server.returncode}')
                 try:
-                    reply = query(sock, target)
+                    reply = query(sock, target, b'\xff\xff\xff\xffgetchallenge' if hidden else QUERY)
+                    if hidden and reply.startswith(b'\xff\xff\xff\xffchallengeResponse'):
+                        break
                     if reply.startswith(b'\xff\xff\xff\xffstatusResponse\n') and b'\\mapname\\mp_harbor' in reply:
                         break
                 except socket.timeout:
@@ -47,6 +51,19 @@ def run_server(game_dir, work, target, label, library=None, mod='main'):
                 time.sleep(0.25)
             else:
                 raise RuntimeError(f'{label} failed to respond on loopback')
+            if hidden:
+                for packet in (QUERY, b'\xff\xff\xff\xffgetinfo test\n'):
+                    try:
+                        query(sock, target, packet)
+                    except socket.timeout:
+                        pass
+                    else:
+                        raise AssertionError('Hidden server answered discovery query')
+                assert query(sock, target, b'\xff\xff\xff\xffgetchallenge').startswith(b'\xff\xff\xff\xffchallengeResponse')
+                assert query(sock, target, b'\xff\xff\xff\xffrcon guard-test status\n').startswith(b'\xff\xff\xff\xffprint\n')
+                assert b'AMP query guard: server-browser discovery disabled.' in log.read_bytes()
+                print(f'{label}: hidden from discovery; challenge and RCON passed', flush=True)
+                return
             time.sleep(2)
             # A small finite batch, only against this throwaway loopback server.
             for _ in range(30):
@@ -101,6 +118,7 @@ def main():
     baseline = run_server(game_dir, work, target, 'stock-baseline')
     guarded = run_server(game_dir, work, target, 'stock-guarded', library)
     assert 0 < guarded < baseline, 'Guard did not reduce the small query burst'
+    run_server(game_dir, work, target, 'stock-hidden', library, hidden=True)
     if args.with_rpam:
         run_server(game_dir, work, target, 'rpam-guarded', library, mod='rpam111')
 

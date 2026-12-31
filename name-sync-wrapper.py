@@ -28,7 +28,7 @@ READY = re.compile(rb"\d+ teams with \d+ entities")
 ERROR_BANNER = re.compile(rb"\*{20,}")
 STARTUP_TIMEOUT = 120
 POLL_INTERVAL = 10
-MANAGED_NATIVE_GUARD_SHA256 = "1ba2cdfbc2395198c74155a1d40d3bbd4afea41e59715f169e816c171ebe84c1"
+MANAGED_NATIVE_GUARD_SHA256 = "31e4725ae699f1fa4c42a7ec2015a8a4931a926f18c19fc590fed8e919cdf865"
 
 
 def name_events(line, players):
@@ -98,10 +98,13 @@ def status_player_count(address):
     return len([line for line in lines[1:] if line.strip()])
 
 
-def game_environment():
+def game_environment(force_managed=False):
     """Load an explicitly selected, hash-pinned i386 extension only in CoD."""
     env = os.environ.copy()
     mode = env.pop("COD1_NATIVE_EXTENSION_ENABLED", "0")
+    env.pop("COD1_HIDE_DISCOVERY", None)
+    if force_managed:
+        mode = "managed"
     expected = env.pop("COD1_NATIVE_EXTENSION_SHA256", "").lower()
     if mode not in ("1", "managed"):
         return env
@@ -139,9 +142,8 @@ def game_environment():
 class FastDownloadBootstrap:
     """A separate, small UDP-only CoD listener with an explicit HTTP opt-in."""
 
-    def __init__(self, arguments, env):
+    def __init__(self, arguments):
         self.arguments = arguments
-        self.env = env
         self.workspace = None
         self.process = None
 
@@ -178,7 +180,8 @@ class FastDownloadBootstrap:
         if localization.is_file():
             (root / localization.name).symlink_to(localization.resolve())
         self.build_menu(source / "main/pak8.pk3", game_dir, target)
-        child_env = self.env.copy()
+        child_env = game_environment(force_managed=True)
+        child_env["COD1_HIDE_DISCOVERY"] = "1"
         child_env["HOME"] = str(root)
         command = [str(binary), "+set", "fs_basepath", str(root), "+set", "fs_homepath", str(root),
                    "+set", "fs_game", mod, "+set", "dedicated", "1", "+set", "net_ip", host,
@@ -240,7 +243,7 @@ class FastDownloadBootstrap:
                 line = line.rstrip(b"\r\n")
                 if READY.fullmatch(line):
                     print(f"AMP fast-download bootstrap ready on UDP port {port}.", flush=True)
-                elif b"clientDownload:" in line or b"ERROR:" in line or b"Sys_Error:" in line:
+                elif b"clientDownload:" in line or b"ERROR:" in line or b"Sys_Error:" in line or b"server-browser discovery disabled" in line:
                     print("AMP fast-download bootstrap: " + line.decode("latin-1"), flush=True)
         result = self.process.wait()
         if result:
@@ -260,7 +263,7 @@ class FastDownloadBootstrap:
 
 def run(arguments):
     env = game_environment()
-    bootstrap = FastDownloadBootstrap(arguments, env)
+    bootstrap = FastDownloadBootstrap(arguments)
     try:
         game_arguments = arguments.copy()
         for index in range(len(game_arguments) - 2):
@@ -381,7 +384,7 @@ def run_game(arguments, env, bootstrap):
                     bootstrap_started = True
                     try:
                         bootstrap.start()
-                    except (OSError, ValueError, zipfile.BadZipFile, KeyError) as exc:
+                    except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, KeyError) as exc:
                         print(f"AMP fast-download bootstrap could not start: {exc}", flush=True)
                         bootstrap.close()
             if previous_banner and line.startswith(b"ERROR:"):

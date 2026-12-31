@@ -37,6 +37,14 @@ class ExtensionSelectionTests(unittest.TestCase):
         self.assertNotIn("COD1_NATIVE_EXTENSION_ENABLED", result)
         self.assertNotIn("COD1_NATIVE_EXTENSION_SHA256", result)
 
+    def test_bootstrap_can_use_managed_guard_when_main_is_disabled(self):
+        managed = self.tools / "amp-native-guard.so"
+        managed.write_bytes(self.elf)
+        os.environ["COD1_NATIVE_EXTENSION_ENABLED"] = "0"
+        os.environ["COD1_HIDE_DISCOVERY"] = "1"
+        self.assertNotIn("COD1_HIDE_DISCOVERY", wrapper.game_environment())
+        self.assertNotIn("LD_PRELOAD", wrapper.game_environment())
+        self.assertEqual(wrapper.game_environment(force_managed=True)["LD_PRELOAD"], str(managed))
     def test_uploaded_mode_uses_existing_filename_and_checksum(self):
         custom = self.tools / "server-extension.so"
         custom.write_bytes(self.elf)

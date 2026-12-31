@@ -1,4 +1,5 @@
 #define _GNU_SOURCE
+#include <ctype.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -30,6 +31,7 @@ static bucket_t sources[TABLE_SIZE];
 static bucket_t global;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t lookup_once = PTHREAD_ONCE_INIT;
+static int hide_discovery;
 static ssize_t (*real_recvfrom)(int, void *, size_t, int, struct sockaddr *, socklen_t *);
 
 static void lookup(void)
@@ -70,6 +72,22 @@ static int allow_query(uint32_t ip)
     return allowed;
 }
 
+/* Match complete connectionless discovery commands, preserving the direct-connect handshake. */
+static int discovery_command(const void *buffer, size_t received)
+{
+    if (received <= 4 || memcmp(buffer, "\xff\xff\xff\xff", 4))
+        return 0;
+    const unsigned char *command = (const unsigned char *)buffer + 4;
+    size_t length = received - 4;
+    static const char *const names[] = { "getinfo", "getstatus" };
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+        size_t size = strlen(names[i]);
+        if (length >= size && !strncasecmp((const char *)command, names[i], size) &&
+            (length == size || command[size] == '\0' || isspace(command[size])))
+            return 1;
+    }
+    return 0;
+}
 ssize_t recvfrom(int socket, void *buffer, size_t length, int flags,
                  struct sockaddr *address, socklen_t *address_length)
 {
@@ -89,6 +107,8 @@ ssize_t recvfrom(int socket, void *buffer, size_t length, int flags,
         if (received < 4 || length < 4 || *address_length < sizeof(struct sockaddr_in) ||
             address->sa_family != AF_INET || memcmp(buffer, "\xff\xff\xff\xff", 4))
             return received;
+        if (hide_discovery && discovery_command(buffer, (size_t)received > length ? length : (size_t)received))
+            continue;
         const struct sockaddr_in *source = (const struct sockaddr_in *)address;
         if (allow_query(source->sin_addr.s_addr))
             return received;
@@ -193,6 +213,10 @@ __attribute__((constructor)) static void install_download_guard(void)
         _exit(125);
     }
     download_entry->handler = guarded_download;
+    const char *hide = getenv("COD1_HIDE_DISCOVERY");
+    hide_discovery = hide && !strcmp(hide, "1");
+    if (hide_discovery)
+        fputs("AMP query guard: server-browser discovery disabled.\n", stderr);
     unsetenv("LD_PRELOAD");
     fputs("AMP download guard: verified 1.5b handler installed.\n", stderr);
 }
@@ -213,7 +237,13 @@ int main(void)
     assert(!download_allowed("rifle_probe/other.pk3.extra", names));
     assert(!download_allowed("rifle_probe/other.pk3", "rifle_probe/otherlong"));
     assert(!download_allowed("rifle_probe/other.pk3", NULL));
-    puts("Download request allow-list tests passed.");
+    assert(discovery_command("\xff\xff\xff\xffgetinfo abc", 15));
+    assert(discovery_command("\xff\xff\xff\xffGETSTATUS\n", 14));
+    assert(discovery_command("\xff\xff\xff\xffgetinfo", 11));
+    assert(!discovery_command("\xff\xff\xff\xffgetchallenge", 16));
+    assert(!discovery_command("\xff\xff\xff\xff" "connect", 11));
+    assert(!discovery_command("\xff\xff\xff\xffgetinfoextra", 16));
+    puts("Download request allow-list and discovery command tests passed.");
     return 0;
 }
 #endif

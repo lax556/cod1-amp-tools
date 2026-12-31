@@ -47,3 +47,7 @@ Run the native-extension selection regression tests independently of the game us
 - An existing harmless, unadvertised text file was requested by a connected test player. The request was rejected, no client file was created, and the player remained connected.
 
 The native source is original to this project. The underlying engine addresses and download command layout were checked against the locally installed 1.5b executable, informed by the community [VCODLIB 1.5](https://github.com/strfejump/vcodlib-1.5) and [BMX Server](https://github.com/bo7med-x/BMX-Server) projects.
+
+## Bootstrap discovery suppression (v1.1.12)
+
+The wrapper sets `COD1_HIDE_DISCOVERY=1` exclusively for the bootstrap process. This makes it ignore complete connectionless `getinfo` and `getstatus` commands. `getchallenge`, direct connection, RCON, sequenced gameplay and download handling remain available. The ordinary game process continues answering browser queries. The updated guard has SHA-256 `31e4725ae699f1fa4c42a7ec2015a8a4931a926f18c19fc590fed8e919cdf865`. Its unit and loopback integration tests passed, including the hidden listener's direct challenge and RCON. The AMP wrapper supplies the managed guard for the bootstrap independently of the main-game extension selection.
