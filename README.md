@@ -8,8 +8,9 @@ Optional tools for managing the original Call of Duty (2003) Linux 1.5b dedicate
 - `name-sync-wrapper.py` launches the native server, passes through its console, and polls the server's Quake RCON status for client slot names. It emits an AMP leave/join pair when a name changes, allowing AMP to update the player list without a client reconnect. It relays shutdown signals to the child server.
 - Mod directory validation prevents an invalid `fs_game` selection or a mod from silently overriding AMP's configuration or enabled name-prompt callback.
 - Optional native extension loading checks the administrator-supplied shared library's SHA-256 and 32-bit x86 ELF format before preloading it into the game child process.
+- The optional [native guard](native/README.md) limits connectionless requests and validates client download paths on the verified Linux 1.5b executable.
 
-These tools require the original game and dedicated server installation. The repository contains only helper source code. The server-only archive is generated on the server from the existing local installation.
+These tools require the original game and dedicated server installation. The repository contains helper source code and regression tests. The server-only archive is generated on the server from the existing local installation, and the optional compiled native guard is available as a versioned release asset.
 
 ## AMP integration
 
@@ -34,6 +35,8 @@ The wrapper reads `+set net_port`, `+set net_ip` and `+set rconpassword` from th
 ### Optional native extensions
 
 The wrapper also supports an explicitly administrator-provided native extension. Place a verified 32-bit Linux x86 shared library named `server-extension.so` beside the wrapper, set `COD1_NATIVE_EXTENSION_ENABLED=1`, and set `COD1_NATIVE_EXTENSION_SHA256` to its expected SHA-256 checksum. The wrapper validates the binary format and digest and supplies `LD_PRELOAD` solely to the native game child. The default is disabled. This feature provides a loading mechanism for extensions whose compatibility and provenance the administrator has independently verified. No third-party extension is bundled, automatically downloaded, or certified as a security patch.
+
+Version 1.1.8 includes an optional [native guard](native/README.md) release asset, with its source, build script, and regression tests in `native/`. It is tested on the original Linux 1.5b server with stock and corrected rPAM, including actual native UDP and HTTP client downloads and rejection of an unadvertised file request.
 
 ## Compatibility and validation
 
